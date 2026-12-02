@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<meta name="description" content="Prywatny licznik postu z paskiem postępu i historią.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>Mój licznik postu</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--card:#151f31;--muted:#a9b5c8;--accent:#65d6a5;--line:#29364b}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#101b2d,#080d17);color:#f5f7fb;font:16px system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+main{max-width:520px;margin:auto;padding:22px 18px 40px}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:22px}
+h1{font-size:23px;margin:0}.tag{font-size:12px;color:var(--accent);border:1px solid #326b59;border-radius:20px;padding:5px 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:19px;margin:13px 0;box-shadow:0 12px 30px #0002}
+.kicker{font-size:12px;letter-spacing:1.5px;color:var(--muted);font-weight:700}
+.timer{text-align:center;font-size:clamp(42px,12vw,62px);font-weight:750;letter-spacing:-2px;font-variant-numeric:tabular-nums;margin:12px 0 3px}
+.sub{text-align:center;color:var(--muted);font-size:13px}
+.barhead{display:flex;justify-content:space-between;font-size:13px;margin:18px 0 9px}.track{height:13px;background:#29364b;border-radius:30px;overflow:hidden}.fill{height:100%;width:0;background:linear-gradient(90deg,#35b889,#8be5b9);border-radius:30px;transition:width .3s}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.stat{background:#101a2a;border-radius:13px;padding:13px}.stat small{display:block;color:var(--muted);font-size:11px;margin-bottom:6px}.stat strong{font-size:16px;font-variant-numeric:tabular-nums}
+label{display:block;color:var(--muted);font-size:13px;margin:12px 0 6px}input{width:100%;padding:12px;border:1px solid var(--line);border-radius:11px;background:#0d1726;color:white;font:inherit}
+button{border:0;border-radius:13px;padding:13px 15px;font:650 15px system-ui;cursor:pointer}
+.primary{background:var(--accent);color:#062217;width:100%;margin-top:14px}.secondary{background:#26364d;color:#f5f7fb;width:100%;margin-top:9px}.danger{background:#42252b;color:#ffdce0;width:100%;margin-top:9px}
+.row{display:flex;gap:9px}.row button{flex:1}.history{font-size:13px;color:var(--muted);line-height:1.6}.history-item{padding:10px 0;border-bottom:1px solid var(--line)}
+.note{font-size:12px;line-height:1.5;color:var(--muted);margin:14px 2px}.hidden{display:none!important}
+</style>
+</head>
+<body>
+<main>
+ <div class="top"><h1>⏱ Mój licznik postu</h1><span class="tag">S24 · PWA</span></div>
+ <section class="card">
+  <div class="kicker" style="text-align:center">CZAS POSTU</div>
+  <div class="timer" id="elapsed">00:00:00</div>
+  <div class="sub" id="status">Ustaw początek i koniec postu</div>
+  <div class="barhead"><span>Realizacja celu</span><b id="percent">0%</b></div>
+  <div class="track"><div class="fill" id="progress"></div></div>
+  <div class="grid" style="margin-top:17px">
+   <div class="stat"><small>CEL</small><strong id="goal">55 godz.</strong></div>
+   <div class="stat"><small>POZOSTAŁO</small><strong id="remaining">--:--:--</strong></div>
+   <div class="stat"><small>START</small><strong id="startLabel">—</strong></div>
+   <div class="stat"><small>PLANOWANY KONIEC</small><strong id="endLabel">—</strong></div>
+  </div>
+ </section>
+ <section class="card">
+  <div class="kicker">USTAWIENIA POSTU</div>
+  <label for="start">Data i godzina rozpoczęcia</label><input id="start" type="datetime-local">
+  <label for="end">Data i godzina zakończenia</label><input id="end" type="datetime-local">
+  <div class="row"><button class="secondary" id="preset">Ustaw 55 godzin</button><button class="primary" id="save">Zapisz ustawienia</button></div>
+  <button class="danger" id="finish">Zakończ i zapisz post</button>
+ </section>
+ <section class="card">
+  <div class="kicker">HISTORIA POSTÓW</div><div id="history" class="history">Brak zapisanych postów.</div>
+  <button class="secondary" id="clearHistory">Wyczyść historię</button>
+ </section>
+ <p class="note">Licznik przelicza czas na podstawie zegara telefonu, więc po ponownym otwarciu pokaże aktualny wynik. Nie musi działać w tle. Dane i historia są przechowywane lokalnie na tym urządzeniu. Licznik nie ocenia, czy post jest bezpieczny dla zdrowia.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const fmt=s=>{s=Math.max(0,Math.floor(s));return [Math.floor(s/3600),Math.floor(s%3600/60),s%60].map(n=>String(n).padStart(2,'0')).join(':')};
+const localInput=d=>{const x=new Date(d.getTime()-d.getTimezoneOffset()*60000);return x.toISOString().slice(0,16)};
+const pretty=d=>new Date(d).toLocaleString('pl-PL',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+let config=JSON.parse(localStorage.getItem('fastConfig')||'null');
+let history=JSON.parse(localStorage.getItem('fastHistory')||'[]');
+let finishedAt=null;
+function setInputs(s,e){$('start').value=localInput(new Date(s));$('end').value=localInput(new Date(e));}
+function loadDefault(){
+ const s=new Date(2026,10,30,11,0,0).getTime(),e=new Date(2026,11,2,18,0,0).getTime();
+ if(!config){config={start:s,end:e};localStorage.setItem('fastConfig',JSON.stringify(config));}
+ setInputs(config.start,config.end);
+}
+function renderHistory(){
+ $('history').innerHTML=history.length?history.slice().reverse().map(x=>`<div class="history-item"><b>${new Date(x.start).toLocaleDateString('pl-PL')}</b> · ${x.duration} h · zakończono ${pretty(x.end)}</div>`).join(''):'Brak zapisanych postów.';
+}
+function update(){
+ if(!config)return;
+ const now=finishedAt??Date.now(), total=(config.end-config.start)/1000, elapsed=(now-config.start)/1000;
+ const p=total>0?Math.max(0,Math.min(100,elapsed/total*100)):0;
+ $('elapsed').textContent=fmt(elapsed);
+ $('percent').textContent=p.toFixed(1)+'%';
+ $('progress').style.width=p+'%';
+ $('remaining').textContent=fmt(Math.max(0,(config.end-now)/1000));
+ $('goal').textContent=(total/3600).toFixed(1).replace('.',',')+' godz.';
+ $('startLabel').textContent=pretty(config.start);
+ $('endLabel').textContent=pretty(config.end);
+ $('status').textContent=finishedAt?'Post zakończony i zapisany':now<config.start?'Post jeszcze się nie rozpoczął':now>=config.end?'Osiągnięto planowany czas':'Post trwa';
+}
+$('preset').onclick=()=>{const s=new Date($('start').value).getTime();if(!Number.isFinite(s))return alert('Najpierw ustaw początek postu.');setInputs(s,s+55*3600000);};
+$('save').onclick=()=>{const s=new Date($('start').value).getTime(),e=new Date($('end').value).getTime();if(!Number.isFinite(s)||!Number.isFinite(e)||e<=s)return alert('Sprawdź daty. Koniec musi być później niż początek.');config={start:s,end:e};finishedAt=null;localStorage.setItem('fastConfig',JSON.stringify(config));update();alert('Zapisano ustawienia.');};
+$('finish').onclick=()=>{if(!confirm('Zapisać ten post jako zakończony teraz?'))return;const now=Date.now();history.push({start:config.start,end:now,duration:((now-config.start)/3600000).toFixed(2)});localStorage.setItem('fastHistory',JSON.stringify(history));finishedAt=now;renderHistory();update();};
+$('clearHistory').onclick=()=>{if(confirm('Usunąć całą historię postów?')){history=[];localStorage.setItem('fastHistory','[]');renderHistory();}};
+loadDefault();renderHistory();update();setInterval(update,1000);
+if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+</script>
+</body></html>
